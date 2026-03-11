@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SPS BLE Terminal</title>
+    <style>
+        /* Vertical Layout Setup */
+        body { 
+            font-family: -apple-system, sans-serif; 
+            padding: 15px; 
+            display: flex; 
+            flex-direction: column; 
+            height: 95vh; 
+            margin: 0;
+            box-sizing: border-box;
+        }
+
+        #status { 
+            padding: 12px; 
+            border-radius: 8px; 
+            margin-bottom: 10px; 
+            font-weight: bold; 
+            text-align: center;
+        }
+        
+        .disconnected { background: #ffebee; color: #c62828; border: 1px solid #ef9a9a; }
+        .connected { background: #e8f5e9; color: #2e7d32; border: 1px solid #a5d6a7; }
+        
+        /* The "Big Edit" / Console occupies available space */
+        #console { 
+            flex-grow: 1; 
+            background: #1e1e1e; 
+            color: #00ff00; 
+            padding: 15px; 
+            border-radius: 8px; 
+            overflow-y: auto; 
+            font-family: 'Courier New', monospace; 
+            white-space: pre-wrap;
+            margin-bottom: 15px;
+            font-size: 14px;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.5);
+        }
+
+        /* Vertical Controls */
+        .controls { 
+            display: flex; 
+            flex-direction: column; 
+            gap: 10px; 
+        }
+
+        input { 
+            padding: 15px; 
+            border: 1px solid #ccc; 
+            border-radius: 8px; 
+            font-size: 16px; /* Prevents iOS zoom on focus */
+        }
+
+        button { 
+            padding: 15px; 
+            cursor: pointer; 
+            border: none; 
+            border-radius: 8px; 
+            background: #007bff; 
+            color: white; 
+            font-weight: bold; 
+            font-size: 16px;
+        }
+
+        button:active { opacity: 0.8; }
+        button:disabled { background: #ccc; }
+        
+        #reconnectBtn { 
+            background: #6c757d; 
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="status" class="disconnected">Status: Disconnected</div>
+
+    <div id="console">-- System Ready --</div>
+
+    <div class="controls">
+        <input type="text" id="msgInput" placeholder="Enter message here...">
+        <button id="sendBtn" disabled>Send Message</button>
+        
+        <button id="reconnectBtn">Connect / Reconnect</button>
+    </div>
+
+    <script>
+        const SERVICE_UUID = "2456e1b9-26e2-8f83-e744-f34f01e9d701";
+        const FIFO_UUID    = "2456e1b9-26e2-8f83-e744-f34f01e9d703";
+        const CREDITS_UUID = "2456e1b9-26e2-8f83-e744-f34f01e9d704";
+
+        let device, server, fifoChar, creditsChar;
+        const consoleEl = document.getElementById('console');
+        const statusEl = document.getElementById('status');
+        const sendBtn = document.getElementById('sendBtn');
+        const reconnectBtn = document.getElementById('reconnectBtn');
+        const msgInput = document.getElementById('msgInput');
+
+        function log(text, type = "SYS") {
+            const time = new Date().toLocaleTimeString().split(' ')[0];
+            consoleEl.innerText += `\n[${time}] [${type}] ${text}`;
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+
+        async function connect() {
+            try {
+                log("Opening selector...");
+                device = await navigator.bluetooth.requestDevice({
+                    filters: [{ services: [SERVICE_UUID] }]
+                });
+
+                log(`Connecting...`);
+                server = await device.gatt.connect();
+                
+                const service = await server.getPrimaryService(SERVICE_UUID);
+                fifoChar = await service.getCharacteristic(FIFO_UUID);
+                creditsChar = await service.getCharacteristic(CREDITS_UUID);
+
+                // IMPORTANT: Send credits to u-blox to enable data flow
+                await creditsChar.writeValue(new Uint8Array([32]));
+                log("Flow credits granted (32)");
+
+                // Start Notifications
+                await fifoChar.startNotifications();
+                fifoChar.addEventListener('characteristicvaluechanged', (event) => {
+                    const value = new TextDecoder().decode(event.target.value);
+                    log(value, "RX");
+                });
+
+                statusEl.innerText = "Status: Connected";
+                statusEl.className = "connected";
+                sendBtn.disabled = false;
+                log("Ready to communicate");
+
+            } catch (error) {
+                log(error, "ERR");
+            }
+        }
+
+        async function sendMessage() {
+            const val = msgInput.value;
+            if (!val || !fifoChar) return;
+
+            try {
+                const encoder = new TextEncoder();
+                // Send without response for u-blox SPS streaming
+                await fifoChar.writeValueWithoutResponse(encoder.encode(val));
+                
+                log(val, "TX");
+                msgInput.value = "";
+                
+                // Top up credits to keep pipe open
+                await creditsChar.writeValue(new Uint8Array([1]));
+            } catch (error) {
+                log(error, "ERR");
+            }
+        }
+
+        reconnectBtn.addEventListener('click', connect);
+        sendBtn.addEventListener('click', sendMessage);
+        msgInput.addEventListener('keypress', (e) => { if(e.key === 'Enter') sendMessage(); });
+    </script>
+</body>
+</html>
