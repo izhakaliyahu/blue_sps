@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SPS BLE Terminal</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; display: flex; flexDirection: column; height: 90vh; }
+        #status { padding: 10px; border-radius: 5px; margin-bottom: 10px; font-weight: bold; }
+        .disconnected { background: #fee; color: #900; }
+        .connected { background: #efe; color: #090; }
+        
+        /* The "Big Edit" / Console */
+        #console { 
+            flex-grow: 1; 
+            background: #1e1e1e; 
+            color: #00ff00; 
+            padding: 15px; 
+            border-radius: 8px; 
+            overflow-y: auto; 
+            font-family: monospace; 
+            white-space: pre-wrap;
+            margin-bottom: 15px;
+        }
+
+        .controls { display: flex; gap: 10px; }
+        input { flex-grow: 1; padding: 12px; border: 1px solid #ccc; border-radius: 5px; }
+        button { padding: 12px 20px; cursor: pointer; border: none; border-radius: 5px; background: #007bff; color: white; font-weight: bold; }
+        button:disabled { background: #ccc; }
+        #reconnectBtn { background: #6c757d; }
+    </style>
+</head>
+<body>
+
+    <div id="status" class="disconnected">Status: Disconnected</div>
+
+    <div id="console">-- System Ready. Click Connect to start --</div>
+
+    <div class="controls">
+        <input type="text" id="msgInput" placeholder="Type message...">
+        <button id="sendBtn" disabled>Send</button>
+    </div>
+    
+    <button id="reconnectBtn" style="margin-top: 15px;">Connect / Reconnect</button>
+
+    <script>
+        const SERVICE_UUID = "2456e1b9-26e2-8f83-e744-f34f01e9d701";
+        const FIFO_UUID    = "2456e1b9-26e2-8f83-e744-f34f01e9d703";
+
+        let device, server, characteristic;
+        const consoleEl = document.getElementById('console');
+        const statusEl = document.getElementById('status');
+        const sendBtn = document.getElementById('sendBtn');
+        const reconnectBtn = document.getElementById('reconnectBtn');
+        const msgInput = document.getElementById('msgInput');
+
+        function log(text, type = "SYSTEM") {
+            const time = new Date().toLocaleTimeString().split(' ')[0];
+            consoleEl.innerText += `\n[${time}] [${type}] ${text}`;
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+
+        async function connect() {
+            try {
+                log("Requesting Bluetooth Device...");
+                device = await navigator.bluetooth.requestDevice({
+                    filters: [{ services: [SERVICE_UUID] }]
+                });
+
+                log(`Connecting to ${device.name}...`);
+                server = await device.gatt.connect();
+                
+                const service = await server.getPrimaryService(SERVICE_UUID);
+                characteristic = await service.getCharacteristic(FIFO_UUID);
+
+                // Start Notifications (like your Python start_notify)
+                await characteristic.startNotifications();
+                characteristic.addEventListener('characteristicvaluechanged', (event) => {
+                    const value = new TextDecoder().decode(event.target.value);
+                    log(value, "RECEIVED");
+                });
+
+                statusEl.innerText = "Status: Connected";
+                statusEl.className = "connected";
+                sendBtn.disabled = false;
+                log("Connected and ready!");
+
+            } catch (error) {
+                log(error, "ERROR");
+            }
+        }
+
+        async function sendMessage() {
+            const val = msgInput.value;
+            if (!val || !characteristic) return;
+
+            try {
+                const encoder = new TextEncoder();
+                await characteristic.writeValue(encoder.encode(val));
+                log(val, "SENT");
+                msgInput.value = "";
+            } catch (error) {
+                log(error, "ERROR");
+            }
+        }
+
+        reconnectBtn.addEventListener('click', connect);
+        sendBtn.addEventListener('click', sendMessage);
+        msgInput.addEventListener('keypress', (e) => { if(e.key === 'Enter') sendMessage(); });
+    </script>
+</body>
+</html>
